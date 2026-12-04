@@ -7,6 +7,7 @@ mod menu;
 mod monde;
 mod pair;
 mod panneau;
+mod quota;
 mod reseau;
 mod scene;
 mod soins;
@@ -29,6 +30,10 @@ use toile::Toile;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |nom: &str| args.iter().position(|a| a == nom).and_then(|i| args.get(i + 1)).cloned();
+    if args.iter().any(|a| a == "--statusline") {
+        // ligne d'état de Claude Code : on garde les limites de l'abonnement pour le personnage
+        return quota::ligne_etat(args.iter().any(|a| a == "--muet"));
+    }
     if args.iter().any(|a| a == "--planche") {
         let sortie = arg("--planche").unwrap_or_else(|| "planche.png".into());
         let look = arg("--look").unwrap_or_else(|| "aventurier".into());
@@ -164,6 +169,7 @@ fn lancer(profil: Option<String>) {
     let mut verif_ecrans = Instant::now();
     let mut verif_fenetres = Instant::now();
     let mut sauvegarde = Instant::now();
+    let mut verif_quota: Option<Instant> = None;
     let mut saisie: Option<Saisie> = None;
     let mut menu: Option<Menu> = None;
     let mut protegees: Vec<fenetres::FenetreAppli> = vec![];
@@ -248,6 +254,11 @@ fn lancer(profil: Option<String>) {
         if relance.is_some_and(|r| Instant::now() >= r) { app.quitter = true; }
         if *fenetres::QUITTER.lock().unwrap() { app.quitter = true; }
         if sauvegarde.elapsed() > Duration::from_secs(30) { sauvegarde = Instant::now(); app.sauver(); }
+        // limites Claude, recopiées par la ligne d'état de Claude Code
+        if verif_quota.is_none_or(|v| v.elapsed() > Duration::from_secs(5)) {
+            verif_quota = Some(Instant::now());
+            app.monde.definir_quota(quota::lire());
+        }
 
         app.monde.maj(dt);
         for s in std::mem::take(&mut app.monde.sorties) {
@@ -393,6 +404,16 @@ fn dessiner(m: &Monde, sprites: &mut sprites::Sprites, calques: &mut HashMap<Str
                 sprites::eclat(&mut t, u, o.x as i32 - g, o.y as i32 - h, o.p);
                 (g, h, t)
             }
+            TypeObjet::Pancarte => {
+                // panneau des limites Claude ; il sort de terre pendant qu'on le plante
+                let (pl, ph) = (sprites::PANCARTE_L, sprites::PANCARTE_H);
+                let (g, h) = (o.x as i32 - pl / 2 * u, o.y as i32 - ph * u);
+                let mut t = Toile::new(pl * u, ph * u);
+                let img = sprites::pancarte(m.quota.as_ref(), quota::maintenant());
+                let enfonce = (1.0 - o.p.clamp(0.0, 1.0)) * (ph * u) as f32;
+                t.coller(&img, 0.0, enfonce.round(), u as f32, false, 1.0);
+                (g, h, t)
+            }
         };
         // la buée (sur la vitre) et les éclats passent devant le personnage
         let par_dessus = matches!(o.t, TypeObjet::Buee | TypeObjet::Eclat);
@@ -476,6 +497,7 @@ impl Appli {
             "panneau" => { self.ouvrir_panneau(); Ok(()) }
             "caresser" => self.monde.caresser(),
             "ressusciter" => self.monde.ressusciter(),
+            "claude" => self.monde.demo("claude"),
             aliment => self.monde.nourrir(aliment),
         };
         if let Err(e) = r { self.monde.dire(MOI, &e, 3.5); } else { self.sauver(); }
@@ -601,7 +623,7 @@ impl Appli {
                         self.monde.accueillir("Visiteur test", "violet", "✉ Visiteur test · Démo".into(),
                             "Ceci est un message de démonstration. Clique sur moi ou sur la bulle pour le fermer.".into(), msg, e);
                     }
-                    q @ ("nettoyer" | "espionner" | "trebucher" | "piolet" | "artefact") => {
+                    q @ ("nettoyer" | "espionner" | "trebucher" | "piolet" | "artefact" | "claude") => {
                         if let Err(e) = self.monde.demo(q) { return json!({"ok": false, "erreur": e}); }
                     }
                     _ => {}

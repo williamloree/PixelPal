@@ -47,6 +47,7 @@ Au premier lancement, Windows demande l'accès au réseau : **Autoriser** (il en
 | **Des jumelles ou une loupe** | Il espionne : sa bulle commente le titre de la fenêtre que tu utilises. |
 | **Un caillou**, puis lui étalé par terre | Il a trébuché. Quelques étoiles, et il se relève. |
 | **Un trou, une gemme brillante, un éclat** | Il a déterré un artefact ancien, qui le téléporte au hasard sur un de tes écrans. |
+| **Un panneau en bois** planté au marteau, deux jauges « 5H » et « 7J » | Ce qu'il te reste de ton abonnement Claude, sur 5 h et sur la semaine. Il le lit à la loupe et le commente ; il vient tout seul te prévenir quand il en reste moins de 20 %. |
 | **Un portail** violet | Il part livrer une lettre, ou voyage vers un écran qu'aucun chemin ne relie. |
 | **Un visiteur** avec une lettre et une bulle | Un collègue t'a écrit. Clic : lu ; il salue et repart, l'expéditeur est prévenu. |
 | **Une tombe et un fantôme** | Il est mort de faim. Clic sur le fantôme : « Ressusciter ». |
@@ -68,6 +69,17 @@ Au premier lancement, Windows demande l'accès au réseau : **Autoriser** (il en
 Clic sur le personnage pour le menu, ou panneau > **Soins** pour les détails.
 
 <br clear="right">
+
+## Limites Claude
+
+Il te dit combien il te reste de ton abonnement Claude (Pro, Max) : la fenêtre de 5 h et la semaine, en %, avec l'heure de recharge.
+
+| | |
+| --- | --- |
+| **Source** | Il n'y a pas d'API publique pour ces limites : c'est Claude Code qui les donne à sa [ligne d'état](https://code.claude.com/docs/en/statusline). `pixelpal.exe --statusline` sert de ligne d'état, recopie les limites dans `%APPDATA%\PixelPal\claude-quota.json` et affiche « 5 h : 77 % restants · semaine : 59 % restants » dans Claude Code. |
+| **Brancher** | Panneau > Soins > **Brancher à Claude Code** : il ajoute `statusLine` dans `~/.claude/settings.json` (copie de l'original dans `settings.json.avant-pixelpal`). Si tu as déjà une ligne d'état, il n'y touche pas : fais passer la même entrée JSON à `pixelpal.exe --statusline --muet`. |
+| **Mise à jour** | À chaque réponse de Claude Code. Ce que tu consommes sur claude.ai n'apparaît qu'à la réponse suivante de Claude Code. |
+| **Voir** | Clic sur le personnage > « Limites Claude », bouton de démo, de temps en temps tout seul, et une alerte par fenêtre sous 20 %. |
 
 ## Lettres : pair-à-pair, sans serveur
 
@@ -106,7 +118,7 @@ Chaque image est une **pose** (angles des membres, objet tenu, yeux, bouche) des
 
 | Geste | Action |
 | --- | --- |
-| Clic sur le personnage | Menu de soins |
+| Clic sur le personnage | Menu de soins (et « Limites Claude ») |
 | Glisser le personnage | Le tenir par le col ; le lâcher ou le lancer |
 | Clic sur un visiteur ou sa bulle | Marquer la lettre comme lue |
 | Clic gauche sur l'icône de notification | Panneau |
@@ -124,6 +136,7 @@ Chaque image est une **pose** (angles des membres, objet tenu, yeux, bouche) des
 | `src/reseau.rs`, `src/pair.rs` | Pair-à-pair iroh, découverte locale, canal local du panneau (127.0.0.1). |
 | `src/panneau.rs`, `src/scene.rs`, `src/menu.rs` | Panneau egui, bannière, police pixel maison, menu de soins. |
 | `src/maj.rs` | Mise à jour automatique depuis les releases. |
+| `src/quota.rs` | Limites de l'abonnement Claude : ligne d'état de Claude Code (`--statusline`), branchement dans `settings.json`. |
 | `src/vitrine.rs` | Les images de ce README : `pixelpal.exe --vitrine assets/images`. |
 | `tools/*.ps1` | Outils de test : piloter une instance (`ctl.ps1` avec `PIXELPAL_JETON`), cliquer, lâcher, ouvrir le menu, capturer. |
 

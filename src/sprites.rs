@@ -551,6 +551,57 @@ pub fn eclat(t: &mut Toile, u: i32, x: i32, y: i32, p: f32) {
     if p < 0.4 { t.rect(0xFFFFFFFF, x - 2 * u, y - 2 * u, 4 * u, 4 * u); }
 }
 
+/// Taille du panneau des limites Claude, en points (les pieds des poteaux en bas au centre).
+pub const PANCARTE_L: i32 = 40;
+pub const PANCARTE_H: i32 = 38;
+
+/// Panneau en bois planté au sol : ce qu'il reste de l'abonnement Claude, sur 5 h et sur 7 jours.
+/// Dessiné à un point par pixel (à agrandir) ; « CLAUDE ? » quand on n'a pas de nouvelles.
+pub fn pancarte(q: Option<&crate::quota::Quota>, now: u64) -> Toile {
+    use crate::scene::{CREME, ecrire, largeur};
+    let (w, h, haut) = (PANCARTE_L, PANCARTE_H, 30);
+    let mut t = Toile::new(w, h);
+    // deux poteaux plantés
+    for x in [8, 30] {
+        t.rect(NOIR, x - 1, haut - 1, 4, h - haut + 1);
+        t.rect(0xFF7A4A24, x, haut - 1, 2, h - haut + 1);
+        t.rect(0xFF5A3418, x + 1, haut - 1, 1, h - haut + 1);
+    }
+    // planche, coins coupés, veinures et clous
+    t.rect(NOIR, 1, 0, w - 2, haut);
+    t.rect(NOIR, 0, 1, w, haut - 2);
+    t.rect(0xFF9A6332, 1, 1, w - 2, haut - 2);
+    t.rect(0xFFB57A40, 1, 1, w - 2, 1);
+    t.rect(0xFF7A4A24, 1, haut - 2, w - 2, 1);
+    for (x, y, l) in [(4, 9, 9), (22, 14, 12), (6, 22, 7), (27, 4, 8)] { t.rect(0xFF86542A, x, y, l, 1); }
+    for (x, y) in [(2, 2), (w - 3, 2), (2, haut - 3), (w - 3, haut - 3)] { t.rect(0xFF4A4466, x, y, 1, 1); }
+    let Some(q) = q else {
+        let s = "CLAUDE";
+        ecrire(&mut t, s, (w - largeur(s)) / 2, 6, CREME, None);
+        ecrire(&mut t, "?", (w - largeur("?")) / 2, 17, 0xFFF2C14E, None);
+        return t;
+    };
+    for (i, (f, nom)) in [(q.cinq_h, "5H"), (q.semaine, "7J")].into_iter().enumerate() {
+        let y = 2 + i as i32 * 13;
+        ecrire(&mut t, nom, 3, y, CREME, None);
+        let Some(f) = f else {
+            ecrire(&mut t, "-", w - 3 - largeur("-"), y, CREME, None);
+            continue;
+        };
+        let r = f.reste(now);
+        let txt = format!("{:.0}%", r);
+        ecrire(&mut t, &txt, w - 3 - largeur(&txt), y, CREME, None);
+        // jauge : verte, dorée sous la moitié, rouge sous 20 %
+        let (bx, by, bw) = (3, y + 8, w - 6);
+        t.rect(NOIR, bx, by, bw, 4);
+        t.rect(0xFF3C3656, bx + 1, by + 1, bw - 2, 2);
+        let n = ((bw - 2) as f32 * r / 100.0).round() as i32;
+        let c = if r < 20.0 { 0xFFE0533E } else if r < 50.0 { 0xFFF2C14E } else { 0xFF6FBF4F };
+        if n > 0 { t.rect(c, bx + 1, by + 1, n, 2); t.rect(0x55FFFFFF, bx + 1, by + 1, n, 1); }
+    }
+    t
+}
+
 pub fn anim(cle: &str) -> &'static Anim {
     let a = anims();
     a.iter().find(|x| x.cle == cle).unwrap_or(&a[0])

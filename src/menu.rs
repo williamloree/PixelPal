@@ -41,6 +41,7 @@ impl Menu {
                 self.choix.push(Choix { cle, libelle: format!("{court} X{n}"), actif: n > 0 });
             }
             self.choix.push(Choix { cle: "caresser", libelle: "CARESSER".into(), actif: true });
+            self.choix.push(Choix { cle: "claude", libelle: "LIMITES CLAUDE".into(), actif: true });
         }
         self.choix.push(Choix { cle: "panneau", libelle: "PANNEAU".into(), actif: true });
     }
@@ -95,6 +96,16 @@ impl Menu {
                 "pomme" | "baie" | "champi" => crate::sprites::icone_aliment(c.cle),
                 "caresser" => { let mut x = Toile::new(8, 8); crate::sprites::coeur(&mut x, 1, 1, 2, 1.0); x.contour(NUIT); x }
                 "ressusciter" => { let mut x = Toile::new(8, 8); crate::sprites::etoile(&mut x, 1, 3, 3); x.contour(NUIT); x }
+                "claude" => {
+                    // petit panneau en bois sur son poteau
+                    let mut x = Toile::new(8, 8);
+                    x.rect(0xFF9A6332, 1, 1, 6, 4);
+                    x.rect(0xFF6FBF4F, 2, 2, 3, 1);
+                    x.rect(0xFFF2C14E, 2, 3, 2, 1);
+                    x.rect(0xFF7A4A24, 3, 5, 2, 2);
+                    x.contour(NUIT);
+                    x
+                }
                 _ => { let x = scene::icone("chapeau", CREME); x }
             };
             t.coller(&ic, 4.0, (y + (LIGNE - ic.h) / 2) as f32, 1.0, false, if c.actif { 1.0 } else { 0.4 });

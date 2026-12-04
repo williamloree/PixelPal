@@ -23,7 +23,7 @@ pub enum TypeLien { Cote { sens: i32, x: f32 }, Bas { x0: f32, x1: f32 }, Haut {
 pub struct Lien { pub de: usize, pub vers: usize, pub t: TypeLien }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum TypeObjet { Echelle, Trou, Portail, Tombe, Buee, Caillou, Eclat }
+pub enum TypeObjet { Echelle, Trou, Portail, Tombe, Buee, Caillou, Eclat, Pancarte }
 
 /// Ce sur quoi le personnage se tient.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -88,6 +88,7 @@ enum Action {
     Taille(f32),
     TeleportHasard,
     Espionner,
+    DireQuota,
     Etoiles(f32),
     OuvrirPortail(f32),
     RouvrirPortail,
@@ -172,6 +173,8 @@ pub struct Monde {
     pub temps: f32,
     pub titre_actif: Option<String>, // titre de la fenêtre au premier plan (espionnage)
     pub proba_piolet: f32,           // chance de passer d'un écran à l'autre au piolet plutôt qu'à l'échelle
+    pub quota: Option<crate::quota::Quota>, // limites de l'abonnement Claude (via la ligne d'état de Claude Code)
+    alerte_quota: u64,               // fenêtre (instant de reset) pour laquelle il a déjà prévenu que ça baisse
     rappel_faim: f32,
     seq: u64,
     alea: u64,
@@ -183,7 +186,7 @@ impl Monde {
     pub fn new(nom: &str, look: &str) -> Self {
         let graine = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7);
         let mut m = Monde { ecrans: vec![], liens: vec![], acteurs: vec![], objets: vec![], sorties: vec![], plateformes: vec![],
-            soins: Soins::default(), vitesse_soins: 1.0, k: 1.0, temps: 0.0, titre_actif: None, proba_piolet: 0.5, rappel_faim: 0.0, seq: 10, alea: graine | 1 };
+            soins: Soins::default(), vitesse_soins: 1.0, k: 1.0, temps: 0.0, titre_actif: None, proba_piolet: 0.5, quota: None, alerte_quota: 0, rappel_faim: 0.0, seq: 10, alea: graine | 1 };
         m.acteurs.push(Acteur::new(MOI, nom, look, 0.0, 0.0, 0));
         m
     }
@@ -736,8 +739,39 @@ impl Monde {
         true
     }
 
+    /// Il plante un panneau en bois qui montre ce qu'il te reste chez Claude, le lit à la loupe et commente.
+    fn annoncer_quota(&mut self, ai: usize) -> bool {
+        let a = &self.acteurs[ai];
+        if a.renverse || matches!(a.appui, Appui::Plafond | Appui::Air) { return false; }
+        let (ax, ay, sens) = (a.x, a.y, a.sens);
+        let e = self.ecran(a.ecran).clone();
+        let d = self.px(36.0);
+        // le panneau à côté de lui, du côté où il regarde s'il y a la place
+        let mut s = if sens < 0 { -1 } else { 1 };
+        if ax + s as f32 * d > e.dx || ax + s as f32 * d < e.gx { s = -s; }
+        let x = ax + s as f32 * d;
+        self.acteurs[ai].file.extend([Action::Transit(true), Action::Bulle(Some(bulle("Voyons ce qu'il te reste chez Claude…", 2.5))),
+            Action::Attendre(1.0, "idle"), Action::Sens(s), Action::Poser { t: TypeObjet::Pancarte, x, y: ay },
+            Action::Attendre(1.5, "build"), Action::Attendre(1.6, "loupe"), Action::DireQuota, Action::Attendre(5.0, "idle"),
+            Action::Ranger, Action::Transit(false)]);
+        true
+    }
+
+    /// Nouvelles limites Claude. S'il reste moins de 20 % sur une fenêtre, il vient le dire (une fois par fenêtre).
+    pub fn definir_quota(&mut self, q: Option<crate::quota::Quota>) {
+        let now = crate::quota::maintenant();
+        let bas = q.as_ref().and_then(|q| [q.cinq_h, q.semaine].into_iter().flatten().find(|f| f.reset > now && f.reste(now) < 20.0));
+        self.quota = q;
+        let Some(f) = bas else { return };
+        if f.reset == self.alerte_quota || self.soins.mort { return; }
+        let Ok(ai) = self.disponible() else { return }; // occupé : on réessaiera à la prochaine lecture
+        if self.annoncer_quota(ai) { self.alerte_quota = f.reset; }
+    }
+
     /// Une scène au hasard (renvoie faux si aucune n'est possible ici).
     fn fantaisie(&mut self, ai: usize) -> bool {
+        // de temps en temps, s'il a des nouvelles de Claude, il plante son panneau
+        if self.quota.is_some() && self.hasard() < 0.12 { return self.annoncer_quota(ai); }
         let r = self.hasard();
         if r < 0.3 { self.espionner(ai); true }
         else if r < 0.55 { self.nettoyer(ai); true }
@@ -754,6 +788,7 @@ impl Monde {
             "espionner" => { self.espionner(ai); true }
             "trebucher" => self.trebucher(ai),
             "artefact" => self.chercher_artefact(ai),
+            "claude" => self.annoncer_quota(ai),
             "piolet" => {
                 if !au_sol { false }
                 else if self.escalader(ai) { true }
@@ -846,6 +881,7 @@ impl Monde {
                 o.vie -= dt;
                 if o.t == TypeObjet::Eclat { o.p += dt; }
                 if o.t == TypeObjet::Buee && o.cible > o.p { o.p = (o.p + dt * 1.5).min(o.cible); } // la buée apparaît
+                if o.t == TypeObjet::Pancarte && o.cible > o.p { o.p = (o.p + dt / 1.4).min(o.cible); } // le panneau est planté
             }
         }
         self.objets.retain(|o| if o.t == TypeObjet::Portail { !(o.cible == 0.0 && o.p <= 0.0) } else { o.vie > -2.0 });
@@ -1112,7 +1148,8 @@ impl Monde {
             Action::Poser { t, x, y } => {
                 if let Some(o) = self.acteurs[ai].dernier_objet.take() { self.ranger(o); }
                 let id = self.nid();
-                let (p, cible) = if *t == TypeObjet::Buee { (0.0, 1.0) } else { (1.0, 1.0) };
+                // la buée apparaît peu à peu, le panneau sort de terre à coups de marteau
+                let (p, cible) = if matches!(*t, TypeObjet::Buee | TypeObjet::Pancarte) { (0.0, 1.0) } else { (1.0, 1.0) };
                 self.objets.push(Objet { id, t: *t, x: *x, y: *y, y_haut: 0.0, y_bas: 0.0, vers_bas: false, p, cible, vie: 40.0 });
                 self.acteurs[ai].dernier_objet = Some(id);
                 true
@@ -1166,6 +1203,14 @@ impl Monde {
                     None => "Rien à espionner… tout est bien rangé.".to_string(),
                 };
                 self.acteurs[ai].bulle = Some(bulle(&texte, 4.5));
+                true
+            }
+            Action::DireQuota => {
+                let (texte, anim) = crate::quota::annonce(self.quota.as_ref(), crate::quota::maintenant());
+                let a = &mut self.acteurs[ai];
+                a.bulle = Some(bulle(&texte, 8.0));
+                // il réagit : content s'il reste de la marge, affaibli si c'est presque à sec
+                if anim != "idle" { a.file.push_front(Action::Attendre(2.5, anim)); }
                 true
             }
             Action::Etoiles(d) => { self.acteurs[ai].etoiles = *d; true }
@@ -1539,6 +1584,68 @@ mod tests {
         assert!(buee && vu.contains(&"huff") && vu.contains(&"wipe"), "{vu:?}");
         assert!(m.objets.iter().all(|o| o.t != TypeObjet::Buee || o.p <= 0.0), "la buée doit être essuyée");
         assert!(m.objets.iter().any(|o| o.t == TypeObjet::Eclat));
+    }
+
+    fn quota_test(utilise_5h: f32, utilise_7j: f32) -> crate::quota::Quota {
+        use crate::quota::{Fenetre, Quota, maintenant};
+        let now = maintenant();
+        Quota { cinq_h: Some(Fenetre { utilise: utilise_5h, reset: now + 7800 }),
+            semaine: Some(Fenetre { utilise: utilise_7j, reset: now + 3 * 86400 }), recu: now }
+    }
+
+    /// Joue la scène du panneau Claude ; renvoie les animations vues, le dernier texte dit et si le panneau a été planté.
+    fn jouer_quota(m: &mut Monde) -> (Vec<&'static str>, String, bool) {
+        let (mut vu, mut texte, mut plante) = (vec![], String::new(), false);
+        for _ in 0..600 {
+            m.maj(0.05);
+            let a = &m.acteurs[0];
+            if vu.last() != Some(&a.anim) { vu.push(a.anim); }
+            if let Some(b) = &a.bulle { texte = b.texte.clone(); }
+            plante |= m.objets.iter().any(|o| o.t == TypeObjet::Pancarte && o.p >= 1.0);
+            if a.file.is_empty() && !a.transit { break; }
+        }
+        (vu, texte, plante)
+    }
+
+    #[test]
+    fn plante_le_panneau_des_limites_claude() {
+        let mut m = pret(vec![ecran(0, 0.0, 0.0, 1920.0, 1080.0)]);
+        m.quota = Some(quota_test(23.0, 41.0));
+        assert!(m.demo("claude").is_ok());
+        let (vu, texte, plante) = jouer_quota(&mut m);
+        assert!(plante, "le panneau doit être planté");
+        assert!(vu.contains(&"build") && vu.contains(&"loupe"), "{vu:?}");
+        assert!(texte.contains("77 %") && texte.contains("59 %"), "{texte}");
+        assert!(m.objets.iter().all(|o| o.t != TypeObjet::Pancarte || o.vie <= 0.0), "le panneau doit être rangé");
+    }
+
+    #[test]
+    fn panneau_claude_sans_nouvelles() {
+        let mut m = pret(vec![ecran(0, 0.0, 0.0, 1920.0, 1080.0)]);
+        assert!(m.demo("claude").is_ok());
+        let (_, texte, plante) = jouer_quota(&mut m);
+        assert!(plante);
+        assert!(texte.contains("Claude Code"), "{texte}");
+    }
+
+    #[test]
+    fn previent_une_fois_quand_claude_s_epuise() {
+        let mut m = pret(vec![ecran(0, 0.0, 0.0, 1920.0, 1080.0)]);
+        // assez de marge : pas d'alerte
+        m.definir_quota(Some(quota_test(50.0, 40.0)));
+        assert!(m.moi().file.is_empty());
+        // presque à sec : il vient planter son panneau, une seule fois pour cette fenêtre
+        let q = quota_test(92.0, 40.0);
+        m.definir_quota(Some(q.clone()));
+        assert!(m.moi().file.iter().any(|a| matches!(a, Action::DireQuota)));
+        let (vu, texte, _) = jouer_quota(&mut m);
+        assert!(vu.contains(&"faible") && texte.contains("à sec"), "{vu:?} {texte}");
+        m.moi().file.clear();
+        m.moi().action = None;
+        let mut encore = q;
+        if let Some(f) = &mut encore.cinq_h { f.utilise = 95.0; }
+        m.definir_quota(Some(encore));
+        assert!(!m.moi().file.iter().any(|a| matches!(a, Action::DireQuota)), "une seule alerte par fenêtre");
     }
 
     #[test]

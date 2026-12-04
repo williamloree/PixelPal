@@ -136,6 +136,9 @@ struct Panneau {
     debut: Instant,
     apps: Vec<(String, String)>, // applis ouvertes : (exécutable, titre)
     apps_charge: bool,
+    quota: Option<crate::quota::Quota>, // limites Claude (relues toutes les 2 s)
+    branchement: crate::quota::Branchement,
+    quota_lu: Option<Instant>,
 }
 
 impl Panneau {
@@ -159,7 +162,8 @@ impl Panneau {
             retour_t: Instant::now(), groupe: String::new(), tous: true, choix: HashSet::new(), texte: String::new(), nom_groupe: String::new(),
             choix_groupe: HashSet::new(), code: String::new(), nom: String::new(), look: "aventurier".into(), profil_charge: false,
             sprites: Sprites::default(), textures: HashMap::new(), etiquettes: HashMap::new(), toile_scene: Toile::new(scene::SW, scene::SH),
-            tex_scene: None, tex_dalle: None, debut: Instant::now(), apps: vec![], apps_charge: false }
+            tex_scene: None, tex_dalle: None, debut: Instant::now(), apps: vec![], apps_charge: false,
+            quota: None, branchement: crate::quota::Branchement::Absent, quota_lu: None }
     }
 
     fn temps(&self) -> f32 { self.debut.elapsed().as_secs_f32() }
@@ -582,6 +586,7 @@ impl Panneau {
                 if ui.button("Trébucher").clicked() { self.action("demo", json!({"quoi": "trebucher"}), "Attention au caillou !"); }
                 if ui.button("Escalade au piolet").clicked() { self.action("demo", json!({"quoi": "piolet"}), "En cordée !"); }
                 if ui.button("Chercher un artefact").clicked() { self.action("demo", json!({"quoi": "artefact"}), "Il creuse… et disparaît !"); }
+                if ui.button("Limites Claude").clicked() { self.action("demo", json!({"quoi": "claude"}), "Il plante son panneau…"); }
             });
         });
         self.ornements(ui.painter(), rep.response.rect);
@@ -638,6 +643,8 @@ impl Panneau {
         });
         self.ornements(ui.painter(), rep.response.rect);
         ui.add_space(10.0);
+        self.cadre_claude(ui, mort);
+        ui.add_space(10.0);
         let rep = Self::cadre().show(ui, |ui| {
             ui.set_width(ui.available_width());
             self.titre(ui, "RÉSERVE");
@@ -664,6 +671,63 @@ impl Panneau {
             ui.separator();
             ui.label(format!("Parachutes : {} / 3", s["parachutes"].as_u64().unwrap_or(0)));
             ui.small("Le jardin donne un aliment toutes les 40 min d'utilisation, l'atelier plie un parachute toutes les 2 h. Sans parachute, une grande chute fait mal !");
+        });
+        self.ornements(ui.painter(), rep.response.rect);
+    }
+
+    /// Ce qu'il reste de l'abonnement Claude, et le branchement à la ligne d'état de Claude Code.
+    fn cadre_claude(&mut self, ui: &mut Ui, mort: bool) {
+        use crate::quota::{self, Branchement};
+        if self.quota_lu.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+            self.quota_lu = Some(Instant::now());
+            self.quota = quota::lire();
+            self.branchement = quota::branchement();
+        }
+        let now = quota::maintenant();
+        let rep = Self::cadre().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            self.titre(ui, "LIMITES CLAUDE");
+            match self.quota.clone() {
+                Some(q) => {
+                    for (f, nom) in [(q.cinq_h, "5 h"), (q.semaine, "Semaine")] {
+                        let Some(f) = f else { continue };
+                        Self::jauge(ui, nom, f.reste(now), 0xFF7CE08A);
+                        let quand = f.dans(now).map(|s| format!("Recharge dans {}", quota::duree(s))).unwrap_or_else(|| "Fenêtre remise à zéro".into());
+                        ui.small(quand);
+                    }
+                    if q.recu > 0 {
+                        ui.small(format!("Nouvelles de Claude Code il y a {}.", quota::duree(now.saturating_sub(q.recu))));
+                    }
+                }
+                None => { ui.label(egui::RichText::new("Pas encore de nouvelles de Claude.").color(c(LAVANDE))); }
+            }
+            ui.add_space(4.0);
+            let mut retour: Option<Result<String, String>> = None;
+            match self.branchement.clone() {
+                Branchement::Branche => {
+                    ui.small("Branché à Claude Code : ses limites arrivent à chaque réponse de Claude Code.");
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!mort, egui::Button::new("Qu'il me le dise")).clicked() {
+                            self.action("demo", json!({"quoi": "claude"}), "Il plante son panneau…");
+                        }
+                        if ui.button("Débrancher").clicked() { retour = Some(quota::debrancher()); }
+                    });
+                }
+                Branchement::Absent => {
+                    if self.bouton_or(ui, "Brancher à Claude Code") { retour = Some(quota::brancher()); }
+                    ui.small("Ajoute PixelPal comme ligne d'état de Claude Code (dans ~/.claude/settings.json, avec une copie de sauvegarde).");
+                }
+                Branchement::Autre(_) => {
+                    ui.small("Tu as déjà une ligne d'état dans Claude Code : je n'y touche pas. Pour qu'il voie tes limites, fais-lui aussi passer l'entrée JSON à :");
+                    let cmd = quota::commande().map(|c| format!("{c} --muet")).unwrap_or_else(|e| e);
+                    ui.label(egui::RichText::new(cmd).monospace().color(c(CREME)));
+                }
+            }
+            ui.small("Limites de l'abonnement Claude (Pro, Max), telles que Claude Code les donne à sa ligne d'état.");
+            if let Some(r) = retour {
+                self.dire(match r { Ok(m) => m, Err(e) => format!("⚠ {e}") });
+                self.quota_lu = None;
+            }
         });
         self.ornements(ui.painter(), rep.response.rect);
     }
